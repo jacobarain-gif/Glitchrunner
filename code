@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<title>Glitch Runner — Online Leaderboard</title>
+<style>
+  body { margin:0; background:#000; display:flex; justify-content:center; align-items:center; height:100vh; color:#0ff; font-family:Arial,Helvetica,sans-serif }
+  .container{width:640px}
+  canvas { 
+    background: radial-gradient(circle at center, #1a0033, #000);
+    border:3px solid #ff00ff;
+    box-shadow:0 0 25px #ff00ff;
+    border-radius:15px;
+    display:block;
+    margin:0 auto;
+  }
+  #startScreen, #signinScreen, #leaderboardUI{ position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.95); display:flex; justify-content:center; align-items:center; z-index:9999 }
+  .panel{ text-align:center }
+  input{ padding:10px; font-size:16px; margin:8px; border-radius:6px; border:2px solid #0ff; background:#111; color:#0ff }
+  button{ padding:10px 18px; font-size:18px; margin:6px; border-radius:8px; background:#111; color:#0ff; border:2px solid #0ff; cursor:pointer }
+  #logo{ width:380px; max-width:80%; }
+  .small{font-size:14px;color:#9ff}
+  #leaderboardList{ text-align:left; color:#fff; max-height:300px; overflow:auto; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div style="text-align:center;margin-bottom:12px;">
+    <img id="logo" src="/mnt/data/A_2D_digital_graphic_design_features_a_neon-themed.png" alt="Glitch Runner Logo">
+  </div>
+  <canvas id="game" width="600" height="300"></canvas>
+</div>
+
+<!-- START SCREEN -->
+<div id="startScreen">
+  <div class="panel">
+    <h1 style="color:#0ff">GLITCH RUNNER</h1>
+    <div style="display:flex;flex-direction:column;align-items:center;">
+      <button id="startBtn">START</button>
+      <button id="openSign">SIGN IN / SIGN UP</button>
+      <button id="openLeaderboard">LEADERBOARD</button>
+      <div class="small">Play to submit your score online (requires signing in)</div>
+    </div>
+  </div>
+</div>
+
+<!-- SIGNIN SCREEN -->
+<div id="signinScreen" style="display:none;">
+  <div class="panel">
+    <h2>Sign In / Sign Up</h2>
+    <input id="username" placeholder="Username">
+    <input id="password" placeholder="Password" type="password">
+    <div>
+      <button id="signup">Create Account</button>
+      <button id="login">Sign In</button>
+      <button id="backFromSign">Back</button>
+    </div>
+    <div id="authMsg" class="small"></div>
+  </div>
+</div>
+
+<!-- LEADERBOARD UI -->
+<div id="leaderboardUI" style="display:none;">
+  <div class="panel">
+    <h2>Leaderboard</h2>
+    <div id="leaderboardList">Loading...</div>
+    <div style="margin-top:12px">
+      <button id="closeLeaderboard">Close</button>
+    </div>
+  </div>
+</div>
+
+<audio id="music" src="https://cdn.jsdelivr.net/gh/jarrekk/loop-audio@main/retro_loop.mp3" loop></audio>
+
+<script>
+/* ========================================
+   Frontend: Auth + Leaderboard (Netlify functions)
+   - This client talks to serverless endpoints you will deploy on Netlify:
+     /.netlify/functions/signup
+     /.netlify/functions/login
+     /.netlify/functions/submit-score
+     /.netlify/functions/leaderboard
+
+   You must deploy the function code (provided below in the comments) to your Netlify site.
+   You also must set these Environment variables in Netlify:
+     GITHUB_TOKEN  (a GitHub personal access token with repo access)
+     GITHUB_OWNER  (your GitHub username/org)
+     GITHUB_REPO   (the repo that will hold leaderboard.json)
+     GITHUB_FILE_PATH (e.g. data/leaderboard.json)
+
+   The serverless functions will read/update a JSON file in your repo via the GitHub API.
+   ======================================== */
+
+const startScreen = document.getElementById('startScreen');
+const startBtn = document.getElementById('startBtn');
+const openSign = document.getElementById('openSign');
+const signinScreen = document.getElementById('signinScreen');
+const signupBtn = document.getElementById('signup');
+const loginBtn = document.getElementById('login');
+const backFromSign = document.getElementById('backFromSign');
+const authMsg = document.getElementById('authMsg');
+const usernameInput = document.getElementById('username');
+const passwordInput = document.getElementById('password');
+const openLeaderboard = document.getElementById('openLeaderboard');
+const leaderboardUI = document.getElementById('leaderboardUI');
+const leaderboardList = document.getElementById('leaderboardList');
+const closeLeaderboard = document.getElementById('closeLeaderboard');
+
+let token = localStorage.getItem('gr_token') || null;
+let currentUser = localStorage.getItem('gr_user') || null;
+
+openSign.onclick = () => { signinScreen.style.display = 'flex'; startScreen.style.display='none'; };
+backFromSign.onclick = () => { signinScreen.style.display='none'; startScreen.style.display='flex'; };
+openLeaderboard.onclick = () => { loadLeaderboard(); leaderboardUI.style.display='flex'; startScreen.style.display='none'; };
+closeLeaderboard.onclick = () => { leaderboardUI.style.display='none'; startScreen.style.display='flex'; };
+
+// Sign up
+signupBtn.onclick = async () => {
+  const user = usernameInput.value.trim();
+  const pass = passwordInput.value.trim();
+  if(!user || !pass){ authMsg.innerText = 'Enter both fields'; return; }
+  authMsg.innerText = 'Creating account...';
+  try{
+    const res = await fetch('/.netlify/functions/signup', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:user, password:pass })
+    });
+    const j = await res.json();
+    if(res.ok){ authMsg.innerText = 'Account created. Please log in.'; } else { authMsg.innerText = j.error || 'Signup failed'; }
+  }catch(e){ authMsg.innerText = 'Network error'; }
+};
+
+// Login
+loginBtn.onclick = async () => {
+  const user = usernameInput.value.trim();
+  const pass = passwordInput.value.trim();
+  if(!user || !pass){ authMsg.innerText = 'Enter both fields'; return; }
+  authMsg.innerText = 'Signing in...';
+  try{
+    const res = await fetch('/.netlify/functions/login', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:user, password:pass })
+    });
+    const j = await res.json();
+    if(res.ok && j.token){ token = j.token; currentUser = user; localStorage.setItem('gr_token', token); localStorage.setItem('gr_user', user); authMsg.innerText = 'Signed in!';
+    setTimeout(()=>{ signinScreen.style.display='none'; startScreen.style.display='flex'; authMsg.innerText=''; },600);
+    } else { authMsg.innerText = j.error || 'Login failed'; }
+  }catch(e){ authMsg.innerText = 'Network error'; }
+};
+
+// Load leaderboard (public)
+async function loadLeaderboard(){
+  leaderboardList.innerText = 'Loading...';
+  try{
+    const res = await fetch('/.netlify/functions/leaderboard');
+    const j = await res.json();
+    if(res.ok && Array.isArray(j.scores)){
+      leaderboardList.innerHTML = j.scores.slice(0,50).map((s,i)=>`<div>\${i+1}. <strong>\${s.user}</strong> — \${s.score}</div>`).join('');
+    } else leaderboardList.innerText = 'No data';
+  }catch(e){ leaderboardList.innerText = 'Network error'; }
+}
+
+// Submit score (requires token)
+async function submitScore(score){
+  if(!token || !currentUser){ console.log('No user'); return; }
+  try{
+    await fetch('/.netlify/functions/submit-score', { method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token}, body: JSON.stringify({ user:currentUser, score }) });
+  }catch(e){ console.log('submit score err', e); }
+}
+
+/* =====================
+   Game core (simplified)
+   ===================== */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let px=50, py=200, pvy=0, pwidth=30, pheight=30; let gravity=0.6; let jump=-10; let obs=[]; let running=false; let spawner = null; let sc=0;
+
+startBtn.onclick = ()=>{ startScreen.style.display='none'; startGame(); };
+
+function startGame(){ running=true; obs=[]; sc=0; pvy=0; py=200; if(spawner) clearInterval(spawner); spawner = setInterval(()=>obs.push({x:600,w:40,h:40}),1500); loop(); }
+
+document.addEventListener('keydown', e=>{ if(e.code==='Space' && py>=200 && running){ pvy=jump; } });
+
+function loop(){ if(!running) return; ctx.clearRect(0,0,600,300); pvy+=gravity; py+=pvy; if(py>200){ py=200; pvy=0; }
+ ctx.fillStyle='#0ff'; ctx.fillRect(px,py,pwidth,pheight);
+ ctx.fillStyle='#f0f'; for(let i=0;i<obs.length;i++){ obs[i].x-=5; // draw spike
+   ctx.beginPath(); ctx.moveTo(obs[i].x,220+obs[i].h); ctx.lineTo(obs[i].x+obs[i].w/2,220); ctx.lineTo(obs[i].x+obs[i].w,220+obs[i].h); ctx.closePath(); ctx.fill();
+   if(px < obs[i].x+obs[i].w && px+pwidth > obs[i].x && py+pheight > 220){ // death
+      running=false; clearInterval(spawner); alert('Game Over! Score: '+sc); // submit score
+      submitScore(sc);
+      startScreen.style.display='flex';
+   }
+ }
+ sc++; ctx.fillStyle='white'; ctx.font='20px Arial'; ctx.fillText('Score: '+sc,10,25);
+ requestAnimationFrame(loop);
+}
+
+// If user already logged in, show name
+if(currentUser) console.log('Logged in as', currentUser);
+
+</script>
+
+<!-- ==========================================
+     BELOW: Example Netlify Function code (node) - copy these into your site's "netlify/functions" folder
+     After deploying, set environment variables in Netlify site settings:
+       GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO, GITHUB_FILE_PATH
+
+     NOTE: The functions below are simplified. They use the GitHub REST API to read/update a JSON file
+     in your repo (the leaderboard). You MUST create the file first (e.g. data/leaderboard.json with {"scores":[]}).
+
+  1) signup.js
+
+  const crypto = require('crypto');
+  const bcrypt = require('bcryptjs');
+  const { Octokit } = require('@octokit/rest');
+
+  exports.handler = async function(event) {
+    if(event.httpMethod !== 'POST') return { statusCode:405 };
+    const body = JSON.parse(event.body);
+    const { username, password } = body;
+    if(!username || !password) return { statusCode:400, body: JSON.stringify({ error:'missing' }) };
+
+    // For simplicity, we keep a users.json file in the repo similar to leaderboard.json
+    // Read users.json via GitHub API, add hashed password, write back. (See Octokit usage below)
+
+    return { statusCode:200, body: JSON.stringify({ ok:true }) };
+  };
+
+  2) login.js
+
+  // validate username/password against users.json and return a signed JWT
+  // Use a simple HMAC (NOT for production) with NETLIFY_JWT_SECRET env var
+
+  3) leaderboard.js
+
+  // Read the leaderboard file from GitHub and return its JSON
+
+  4) submit-score.js
+
+  // Verify JWT from Authorization header, then read leaderboard.json, insert new score, sort, write back via GitHub API
+
+  IMPORTANT: Using GitHub as a backing store is a quick hack for demo but has limits/risks.
+  For production you should use a proper database (Supabase, Firebase, or Fauna).
+
+  Deployment steps summary:
+   • Create a GitHub repo (or use an existing one) and add data/leaderboard.json with { "scores": [] }
+   • Add the function files to netlify/functions/ in that repo
+   • Deploy to Netlify
+   • In Netlify site settings, add env vars: GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO, GITHUB_FILE_PATH
+   • Deploy. The functions will be available at /.netlify/functions/<name>
+
+========================================== -->
+
+</body>
+</html>
